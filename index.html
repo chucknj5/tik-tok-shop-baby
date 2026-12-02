@@ -1020,6 +1020,7 @@ function renderAttendance(){
   $('#app').innerHTML=`<div class="wrap"><div class="top"><div><div class="eyebrow">LAX Sorting Center · Lyneer</div><h1>Attendance <span>Points</span></h1></div><div class="save"><span id="stat" class="stat"></span><button class="pri" id="btnSave">Save for everyone</button></div></div>${secNav()}${attView()}</div>`;
   const on=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn)};
   on('btnSave','click',save);updateStat();uaBind();
+  if(!U.ua.auto){U.ua.auto=true;const c=uaCfg();if(c.url&&c.key)setTimeout(()=>{U.ua.to=todayISO();attPullUA()},300)}
   on('adrop','click',()=>$('#afi').click());on('adrop','keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#afi').click()}});
   on('afi','change',e=>{loadPunch([...e.target.files]);e.target.value=''});
   document.querySelectorAll('[data-sh]').forEach(el=>el.addEventListener('change',()=>{const [i,k]=el.dataset.sh.split(':'),sh=(attCfg().sh||[{},{},{}]).slice();while(sh.length<3)sh.push({});sh[+i]=Object.assign({},sh[+i],{[k]:el.value});attSet('sh',sh);render()}));
@@ -1392,7 +1393,7 @@ const UA_DEFAULT='https://script.google.com/macros/s/AKfycbzA8GkAzVIpg9JUhZni95h
 const uaCfg=()=>{let c={};try{c=JSON.parse(localStorage.getItem('lax_ua')||'{}')}catch(e){}return Object.assign({url:UA_DEFAULT,key:'',mode:'ua'},c)};
 const uaSet=(k,v)=>{let c={};try{c=JSON.parse(localStorage.getItem('lax_ua')||'{}')}catch(e){}c[k]=v;try{localStorage.setItem('lax_ua',JSON.stringify(c))}catch(e){}};
 const todayISO=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-U.ua={open:false,from:todayISO(),to:todayISO(),busy:false};
+U.ua={open:false,from:(()=>{let l='';try{l=localStorage.getItem('lax_ua_last')||''}catch(e){}const lw=addDays(mondayOf(todayISO()),-7);return l&&l<lw?l:lw})(),to:todayISO(),busy:false,auto:false};
 U.wu={date:todayISO(),people:[],at:0,status:'',q:'',on:true,tried:false,saved:null,dept:''};
 const uwStamp=()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes())+':'+z(d.getSeconds())};
 const uwTs=x=>/^\d{4}-\d\d-\d\d \d\d:\d\d/.test(x||'')?Date.parse(String(x).replace(' ','T')):0;
@@ -1416,8 +1417,14 @@ async function attPullUA(){
     if(!j.rows||!j.rows.length)throw new Error('uAttend returned no punches for those dates.');
     const f={file:'uAttend',name:'uAttend '+s.from+(s.to&&s.to!==s.from?' to '+s.to:''),fdate:s.from,headers:j.header,data:j.rows};
     a.files=a.files.filter(x=>x.name!==f.name);a.files.push(f);attAutoMap();
-    const nd=attBuildHC();markDirtyHC(nd);a.status='Pulled '+j.rows.length+' punches from uAttend.';
-    s.busy=false;render();const r=attCompute();if(r.ready&&a.url)attSend();return;
+    const nd=attBuildHC();markDirtyHC(nd);
+    if(!U.sch.people.length){a.status='Pulled '+j.rows.length+' punches. Loading the schedule for absences…';render();try{await schLoad(false)}catch(e){}}
+    try{localStorage.setItem('lax_ua_last',s.to||s.from)}catch(e){}
+    a.status='Pulled '+j.rows.length+' punches from uAttend ('+mdy(s.from)+(s.to&&s.to!==s.from?' – '+mdy(s.to):'')+').';
+    s.busy=false;render();const r=attCompute();
+    if(r.ready){await attSend();a.status='Pulled '+j.rows.length+' punches ('+mdy(s.from)+(s.to&&s.to!==s.from?' – '+mdy(s.to):'')+'). '+a.status;render()}
+    else{a.status+=' Set the shift start and finish times to score them.';render()}
+    return;
   }catch(e){a.status='Could not pull from uAttend: '+e.message}
   s.busy=false;render();
 }
@@ -1427,7 +1434,7 @@ function uaSettingsHtml(){
 }
 function uaAttBar(){
   const s=U.ua;
-  return `<div class="bar"><label>uAttend from<input type="date" id="uaFrom" value="${esc(s.from)}"></label><label>to<input type="date" id="uaTo" value="${esc(s.to)}"></label><button class="pri" id="uaPull">${s.busy?'Pulling…':'Pull from uAttend'}</button><button id="uaSet">uAttend settings</button></div>${uaSettingsHtml()}`;
+  return `<div class="bar"><label>uAttend from<input type="date" id="uaFrom" value="${esc(s.from)}"></label><label>to<input type="date" id="uaTo" value="${esc(s.to)}"></label><button class="pri" id="uaPull">${s.busy?'Pulling…':'Pull from uAttend'}</button><button data-uar="tw">This week</button><button data-uar="lw">Last week</button><button data-uar="2w">Last 2 weeks</button><button data-uar="30">Last 30 days</button><button id="uaSet">uAttend settings</button></div>${uaSettingsHtml()}`;
 }
 /* Who's Where from uAttend */
 const uwKey=p=>(p.emp||p.name).toLowerCase();
@@ -1514,6 +1521,9 @@ function uaBind(){
   const on=(id,ev,fn)=>{const el=document.getElementById(id);if(el)el.addEventListener(ev,fn)};
   on('uaFrom','change',e=>{U.ua.from=e.target.value;if(U.ua.to<U.ua.from)U.ua.to=U.ua.from;render()});on('uaTo','change',e=>{U.ua.to=e.target.value||U.ua.from});
   on('uaPull','click',attPullUA);
+  document.querySelectorAll('[data-uar]').forEach(b=>b.addEventListener('click',()=>{const t=todayISO(),m=mondayOf(t),k=b.dataset.uar;
+    if(k==='tw'){U.ua.from=m;U.ua.to=t}else if(k==='lw'){U.ua.from=addDays(m,-7);U.ua.to=addDays(m,-1)}else if(k==='2w'){U.ua.from=addDays(m,-7);U.ua.to=t}else{U.ua.from=addDays(t,-29);U.ua.to=t}
+    attPullUA()}));
   document.querySelectorAll('#uaSet').forEach(b=>b.addEventListener('click',()=>{U.ua.open=!U.ua.open;render()}));
   document.querySelectorAll('[data-ua]').forEach(i=>i.addEventListener('change',()=>uaSet(i.dataset.ua,i.value.trim())));
   on('uwDate','change',e=>{U.wu.date=e.target.value||todayISO();U.wu.at=0;U.wu.people=[];uwLoad(false)});
