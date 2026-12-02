@@ -874,6 +874,7 @@ function attView(){
   }
   if(a.status)h+=`<div class="empty" style="padding:6px 0;font-weight:600">${esc(a.status)}</div>`;
   if(a.files.length&&!res.ready)h+=`<div class="panel empty" style="border-top:1px solid var(--line);border-radius:10px">Enter at least one shift start and finish time${(!m.name||!m.in)?' and pick the Name and Clock in columns':''} to see who was late or left early.</div>`;
+  h+=showView(res)+top10View();
   if(res.ready){
     const inf=res.rows.filter(r=>r.pts>0),late=res.rows.filter(r=>r.late).length,early=res.rows.filter(r=>r.early).length,miss=res.rows.filter(r=>r.noIn||r.noOut).length;
     const shown=a.all?res.rows:inf;
@@ -907,14 +908,38 @@ async function attDelete(k){
   }catch(e){U.att.status='Not deleted: '+e.message}
   render();
 }
+
+// ===== Top 10 (kept near the top of the tab) =====
+function attTotals(){const t={};U.att.recs.forEach(r=>{const k=r.name.toLowerCase(),x=t[k]||(t[k]={n:r.name,p:0,l:0,e:0,lm:0,em:0,d:''});if(r.inn==='ABSENT')x.a=(x.a||0)+1;x.p+=num(r.pts);x.lm+=num(r.late);x.em+=num(r.early);if(num(r.late)>0)x.l++;if(num(r.early)>0)x.e++;if(r.date>x.d)x.d=r.date});
+  return Object.values(t).sort((p,q)=>q.p-p.p||p.n.localeCompare(q.n))}
+function top10View(){const L=attTotals();if(!L.length)return'';let h='';
+  const T10=L.slice(0,10),mx=Math.max(1,...T10.map(x=>x.p));
+  h+=`<div class="panel" style="border-radius:10px;border-top:1px solid var(--line);margin-bottom:12px"><div class="ttl"><h2>Top 10 · most points</h2></div><table class="rt"><thead><tr><th>#</th><th class="p">Name</th><th>Points</th><th style="width:40%"></th></tr></thead><tbody>${T10.map((x,i)=>`<tr><td>${i+1}</td><td class="p">${esc(x.n)}</td><td><b>${x.p}</b></td><td style="text-align:left"><div style="height:10px;border-radius:5px;background:var(--reg);width:${Math.max(4,Math.round(x.p/mx*100))}%"></div></td></tr>`).join('')}</tbody></table></div>`;
+  return h}
+// ===== Show-up rate donuts: punched in vs scheduled (SmartSuite schedule) =====
+function donut(pct,size,stroke,label,sub){const r=(size-stroke)/2,c=2*Math.PI*r,ok=pct!=null,v=ok?Math.max(0,Math.min(100,pct)):0,col=!ok?'var(--line)':v>=95?'var(--brand)':v>=85?'var(--early)':'#c0392b';
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;min-width:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)} ${ok?Math.round(v)+'%':'no data'}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${ok?'#f3c9c3':'var(--line)'}" stroke-width="${stroke}"/>${ok?`<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-dasharray="${(c*v/100).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 ${size/2} ${size/2})" stroke-linecap="butt"/>`:''}<text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${Math.round(size/4.6)}" font-weight="800" fill="var(--ink)">${ok?Math.round(v)+'%':'–'}</text></svg><div style="font-weight:700;font-size:${size>100?14:12}px">${esc(label)}</div><div class="empty" style="padding:0;font-size:11px">${sub}</div></div>`}
+function showView(res){
+  let h=`<div class="panel" style="border-radius:10px;border-top:1px solid var(--line);margin:12px 0"><div class="ttl"><h2>Show-up rate · punched in vs scheduled</h2><span class="m">schedule = SmartSuite roster, minus each person's days off</span></div>`;
+  if(!res.ready)return h+`<div class="empty">Drop the punch report above to see who showed up vs who was scheduled.</div></div>`;
+  const A=absCompute(res);
+  if(!A.ready)return h+`<div class="row"><button class="pri" id="aLoadSch2">${U.sch.loading?'Loading…':'Load the schedule from SmartSuite'}</button></div><div class="empty">The schedule is needed to know who was supposed to work each day.</div></div>`;
+  const miss={};A.list.forEach(x=>{if(!x.ex)miss[x.date]=(miss[x.date]||0)+1});
+  const wd=[0,1,2,3,4,5,6].map(()=>({s:0,c:0,n:0}));let S=0,C=0;
+  A.diag.forEach(x=>{const i=(iso2d(x.d).getDay()+6)%7,sc=x.sched,sh=Math.max(0,sc-(miss[x.d]||0));wd[i].s+=sc;wd[i].c+=sh;wd[i].n++;S+=sc;C+=sh});
+  const pc=(c,s)=>s?c/s*100:null;
+  h+=`<div style="display:flex;flex-wrap:wrap;gap:22px;align-items:center">${donut(pc(C,S),170,22,'Overall',`${fmt(C)} showed of ${fmt(S)} scheduled · ${fmt(S-C)} no-show`)}
+   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:12px;flex:1;min-width:280px">${DAYS.map((d,i)=>donut(pc(wd[i].c,wd[i].s),78,11,d+'s',wd[i].s?`${fmt(wd[i].c)}/${fmt(wd[i].s)}${wd[i].n>1?' · '+wd[i].n+' days':''}`:'not in report')).join('')}</div></div>
+   <div class="legend" style="margin-top:10px"><span><i style="background:var(--brand)"></i>95%+ showed</span><span><i style="background:var(--early)"></i>85–94%</span><span><i style="background:#c0392b"></i>under 85%</span><span><i style="background:#f3c9c3"></i>no-show share</span></div>
+   <div class="empty" style="font-size:12px;padding:6px 0">Scheduled = active on the roster and that weekday is not a day off. Showed = scheduled and punched in that day. People marked “Not absent” below count as showed. Only dates in the punch report are counted.</div></div>`;
+  return h;
+}
 function attLedgerView(){
   const a=U.att,t={};
   a.recs.forEach(r=>{const k=r.name.toLowerCase(),x=t[k]||(t[k]={n:r.name,p:0,l:0,e:0,lm:0,em:0,d:''});if(r.inn==='ABSENT')x.a=(x.a||0)+1;x.p+=num(r.pts);x.lm+=num(r.late);x.em+=num(r.early);if(num(r.late)>0)x.l++;if(num(r.early)>0)x.e++;if(r.date>x.d)x.d=r.date});
   const L=Object.values(t).sort((p,q)=>q.p-p.p||p.n.localeCompare(q.n)),q=a.q.toLowerCase(),LS=L.filter(x=>!q||x.n.toLowerCase().includes(q));
   let h=`<h3>Total infractions by person ${a.url?'· from the Google Sheet':'· saved in this browser'}</h3>`;
   if(!L.length)return h+'<div class="empty">No infractions recorded yet.</div>';
-  const T10=L.slice(0,10),mx=Math.max(1,...T10.map(x=>x.p));
-  h+=`<div class="panel" style="border-radius:10px;border-top:1px solid var(--line);margin-bottom:12px"><div class="ttl"><h2>Top 10 · most points</h2></div><table class="rt"><thead><tr><th>#</th><th class="p">Name</th><th>Points</th><th style="width:40%"></th></tr></thead><tbody>${T10.map((x,i)=>`<tr><td>${i+1}</td><td class="p">${esc(x.n)}</td><td><b>${x.p}</b></td><td style="text-align:left"><div style="height:10px;border-radius:5px;background:var(--reg);width:${Math.max(4,Math.round(x.p/mx*100))}%"></div></td></tr>`).join('')}</tbody></table></div>`;
   h+=`<div class="row"><input id="aQ" placeholder="Search name" value="${esc(a.q)}" style="padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)"></div>${!q?'<div class="empty">Type a name above to see that person\'s points and infractions.</div>':!LS.length?'<div class="empty">No one matches that name.</div>':`<div class="scroll"><table class="rt"><thead><tr><th class="p">Name</th><th>Total points</th><th>Late days</th><th>Early-out days</th><th>Absences</th><th>Total min late</th><th>Total min left early</th><th>Last infraction</th><th></th></tr></thead><tbody>${LS.map(x=>`<tr><td class="p">${esc(x.n)}</td><td><b>${x.p}</b></td><td>${x.l}</td><td>${x.e}</td><td>${x.a||0}</td><td>${x.lm}</td><td>${x.em}</td><td>${x.d?mdy(x.d):''}</td><td>${delBtn('P|'+x.n.toLowerCase(),'Clear all')}</td></tr>`).join('')}</tbody></table></div>`}`;
   return h;
 }
@@ -1003,7 +1028,7 @@ function renderAttendance(){
   on('aCopy','click',async()=>{try{await navigator.clipboard.writeText(ATT_GS);toast('Apps Script copied. Paste it into the Apps Script editor.')}catch(e){const ta=document.createElement('textarea');ta.value=ATT_GS;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('Apps Script copied.')}catch(x){toast('Copy failed.')}ta.remove()}});
   on('aUrlGo','click',async()=>{const v=($('#aUrl').value||'').trim();if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(v)){toast('That does not look like a web app URL ending in /exec.');return}U.att.url=v;try{localStorage.setItem('lax_att_url',v)}catch(e){}U.att.open=false;U.att.status='Connected.';await attLoadLedger();render()});
   on('aUrlOff','click',()=>{U.att.url='';try{localStorage.removeItem('lax_att_url')}catch(e){}U.att.open=false;U.att.recs=ledgerLocal();render()});
-  document.querySelectorAll('[data-adel]').forEach(b=>b.addEventListener('click',()=>attDelete(b.dataset.adel)));on('aLoadSch','click',()=>schLoad(false));document.querySelectorAll('[data-aex]').forEach(b=>b.addEventListener('click',()=>{U.att.excl=U.att.excl||{};const k=b.dataset.aex;if(U.att.excl[k])delete U.att.excl[k];else U.att.excl[k]=1;render()}));on('aAll','change',e=>{U.att.all=e.target.checked;render()});on('aSend','click',attSend);
+  document.querySelectorAll('[data-adel]').forEach(b=>b.addEventListener('click',()=>attDelete(b.dataset.adel)));on('aLoadSch','click',()=>schLoad(false));on('aLoadSch2','click',()=>schLoad(false));document.querySelectorAll('[data-aex]').forEach(b=>b.addEventListener('click',()=>{U.att.excl=U.att.excl||{};const k=b.dataset.aex;if(U.att.excl[k])delete U.att.excl[k];else U.att.excl[k]=1;render()}));on('aAll','change',e=>{U.att.all=e.target.checked;render()});on('aSend','click',attSend);
   on('aQ','input',e=>{U.att.q=e.target.value;const p=e.target.selectionStart;render();const el=$('#aQ');if(el){el.focus();el.setSelectionRange(p,p)}});
   document.querySelectorAll('[data-amap]').forEach(s=>s.addEventListener('change',()=>{if(s.value)U.att.map[s.dataset.amap]=s.value;else delete U.att.map[s.dataset.amap];if(attBuildHC())markDirty();render()}));
   document.querySelectorAll('[data-arm]').forEach(b=>b.addEventListener('click',()=>{U.att.files.splice(+b.dataset.arm,1);render()}));
